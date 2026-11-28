@@ -26,7 +26,7 @@ func (handler *Handler) Webhook(responseWriter http.ResponseWriter, request *htt
 	request.Body = http.MaxBytesReader(responseWriter, request.Body, maxWebhookBodyBytes)
 	decoder := json.NewDecoder(request.Body)
 	var payload any
-	if err := decoder.Decode(&payload); err != nil {
+	if err := decoder.Decode(&payload) ; err != nil {
 		http.Error(responseWriter, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
@@ -34,8 +34,8 @@ func (handler *Handler) Webhook(responseWriter http.ResponseWriter, request *htt
 		http.Error(responseWriter, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-
-	verification := VerifyWebhook(payload)
+	pawpalKey := request.Header.Get("X-PawPal-Key")
+	verification := VerifyWebhook(pawpalKey, handler.apiKey, payload)
 	switch verification.Outcome {
 	case WebhookUnauthorized:
 		http.Error(responseWriter, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)

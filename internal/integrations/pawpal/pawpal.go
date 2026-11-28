@@ -1,6 +1,10 @@
 package pawpal
 
-import "fmt"
+import (
+	"crypto/subtle"
+	"fmt"
+	"math"
+)
 
 type WebhookOutcome string
 
@@ -19,8 +23,21 @@ func CreateCheckoutURL(orderID int64) string {
 	return fmt.Sprintf("https://pawpal.example/checkout?orderId=%d", orderID)
 }
 
-func VerifyWebhook(payload any) WebhookVerification {
-	payloadRecord, _ := payload.(map[string]any)
-	orderID, _ := payloadRecord["orderId"].(float64)
+func VerifyWebhook(providedKey, expectedKey string, payload any) WebhookVerification {
+	if val := subtle.ConstantTimeCompare([]byte(providedKey), []byte(expectedKey)); val != 1 {
+		return WebhookVerification{Outcome: WebhookUnauthorized}
+	}
+	payloadRecord, ok := payload.(map[string]any)
+	if !ok {
+		return WebhookVerification{Outcome: WebhookMalformed}
+	}
+	orderID, ok := payloadRecord["orderId"].(float64)
+	if !ok || math.Trunc(orderID) <= 0 {
+		return WebhookVerification{Outcome: WebhookMalformed}
+	}
+	orderStatus, ok := payloadRecord["status"]
+	if !ok || orderStatus != "approved" {
+		return WebhookVerification{Outcome: WebhookMalformed}
+	}
 	return WebhookVerification{Outcome: WebhookApproved, OrderID: int64(orderID)}
 }

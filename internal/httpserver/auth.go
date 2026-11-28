@@ -94,6 +94,22 @@ func (handler *authHandler) Login(responseWriter http.ResponseWriter, request *h
 		}
 		return
 	}
+	if passwords.NeedsRehash(user.PasswordHash) {
+		newPasswordHash, err := passwords.Hash(password)
+		if err != nil {
+			if err := handler.renderLogin(responseWriter, http.StatusInternalServerError, "Internal server error", returnTo); err != nil {
+				handler.internalError(responseWriter, request, err)
+				return
+			}
+		}
+		if err := handler.accounts.UpdatePasswordHash(request.Context(), user.ID, newPasswordHash); err != nil {
+			if err := handler.renderLogin(responseWriter, http.StatusInternalServerError, "Internal server error", returnTo); err != nil {
+				handler.internalError(responseWriter, request, err)
+				return
+			}
+		}
+		user.PasswordHash = newPasswordHash
+	}
 
 	challengeToken := totpLoginChallengeToken(request)
 	if err := handler.mfa.DeleteChallenge(request.Context(), challengeToken); err != nil {
