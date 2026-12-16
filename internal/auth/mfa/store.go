@@ -133,7 +133,7 @@ func (store *Store) VerifyAndConsume(ctx context.Context, userID int64, code, se
 	timestep := now.Unix() / totpPeriodSeconds
 	valid := verifyAt(code, secret, now)
 	if !valid {
-		return false, fmt.Errorf("Invalid TOTP")
+		return false, nil
 	}
 	row, err := store.queries.ConsumeTOTPStep(ctx, dbgen.ConsumeTOTPStepParams{
 		TimeStep: &timestep,

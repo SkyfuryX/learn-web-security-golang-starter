@@ -223,6 +223,7 @@ var errArchiveTooLarge = errors.New("archive upload is too large")
 
 func (handler *Handler) readArchive(responseWriter http.ResponseWriter, request *http.Request) ([]byte, error) {
 	request.Body = http.MaxBytesReader(responseWriter, request.Body, handler.maxUploadBytes+1024*1024)
+
 	if err := request.ParseMultipartForm(handler.maxUploadBytes); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return nil, errArchiveTooLarge
@@ -232,6 +233,8 @@ func (handler *Handler) readArchive(responseWriter http.ResponseWriter, request 
 	files := request.MultipartForm.File["archive"]
 	if len(files) == 0 {
 		return nil, errors.New("missing archive upload")
+	} else if len(files) > 1 {
+		return nil, errors.New("too many files")
 	}
 	file, err := files[0].Open()
 	if err != nil {

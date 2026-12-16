@@ -165,9 +165,12 @@ func (handler *Handler) readUpload(responseWriter http.ResponseWriter, request *
 		}
 		return nil, "", err
 	}
+
 	files := request.MultipartForm.File["document"]
 	if len(files) == 0 {
 		return nil, "", errors.New("missing document upload")
+	} else if len(files) > 1 {
+		return nil, "", errors.New("too many files")
 	}
 	file, err := files[0].Open()
 	if err != nil {

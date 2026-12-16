@@ -1,6 +1,8 @@
 package httpx
 
-import "context"
+import (
+	"context"
+)
 
 type contextKey string
 

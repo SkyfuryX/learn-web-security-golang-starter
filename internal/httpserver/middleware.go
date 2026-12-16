@@ -3,6 +3,7 @@
 package httpserver
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/logging"
@@ -146,16 +148,58 @@ func recoverPanics(logger *logging.Logger, renderer *templates.Renderer) middlew
 	}
 }
 
-func LoadShedder(_ int, _ int) func(http.Handler) http.Handler {
+type contextKey string
+
+const UUIDContextKey contextKey = "request-id"
+
+func assignEventUUID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		requestId := uuid.NewV4()
+		responseWriter.Header().Set("X-Request-ID", requestId.String())
+		request = request.WithContext(context.WithValue(request.Context(), UUIDContextKey, requestId))
+		next.ServeHTTP(responseWriter, request)
+	})
+}
+
+func getRequestUUID(ctx context.Context) uuid.UUID {
+	requestId, _ := ctx.Value(UUIDContextKey).(uuid.UUID)
+	return requestId
+}
+
+func LoadShedder(concurrency, retry int) func(http.Handler) http.Handler {
+	if concurrency <= 0 {
+		panic("concurrency must be positive")
+	}
+	if retry <= 0 {
+		panic("retry delay must be positive")
+	}
+	bufferedChan := make(chan struct{}, concurrency)
 	return func(next http.Handler) http.Handler {
-		return next
+		return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+			responseWriter.Header().Set("X-In-Flight-Limit", strconv.Itoa(concurrency))
+			select {
+			case bufferedChan <- struct{}{}:
+				defer func() { <-bufferedChan }()
+			default:
+				responseWriter.Header().Set("Retry-After", strconv.Itoa(retry))
+				httpx.RespondWithJSON(responseWriter, http.StatusServiceUnavailable, map[string]string{"error": "Service is at capacity"})
+				return
+			}
+			next.ServeHTTP(responseWriter, request)
+		})
 	}
 }
 
-func SearchThrottle(_ *templates.Renderer) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return next
-	}
+func SearchThrottle(renderer *templates.Renderer) func(http.Handler) http.Handler {
+	searchLimiter := fixedWindowRateLimiter(rateLimitOptions{
+		window:  time.Second,
+		maximum: 5,
+		key:     func(*http.Request) string { return "SearchThrottleKey" },
+		onLimit: func(responseWriter http.ResponseWriter, request *http.Request, limit rateLimitState) {
+			httpx.RespondWithErrorPage(responseWriter, renderer, http.StatusTooManyRequests, "Search Is Busy", "Try again shortly.")
+		},
+	})
+	return searchLimiter
 }
 
 type rateLimitCounter struct {
@@ -264,9 +308,17 @@ func (limiter *fixedWindowLimiter) reject(responseWriter http.ResponseWriter, re
 }
 
 func fixedWindowRateLimiter(options rateLimitOptions) middleware {
-	validateRateLimitOptions(options)
+	windowLimiter := newFixedWindowLimiter(options)
 	return func(next http.Handler) http.Handler {
-		return next
+		return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+			limitState, limited := windowLimiter.consume(request)
+			if limited {
+				windowLimiter.reject(responseWriter, request, limitState)
+				return
+			}
+			setRateLimitHeaders(responseWriter, limitState)
+			next.ServeHTTP(responseWriter, request)
+		})
 	}
 }
 
